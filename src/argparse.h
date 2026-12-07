@@ -29,12 +29,7 @@
 #include <sys/types.h>
 
 #include "platform.h"
-
-typedef uint64_t microseconds_t;
-typedef uint64_t milliseconds_t;
-typedef uint64_t seconds_t;
-
-#define MICROSECONDS_MAX UINT64_MAX
+#include "time_units.h"
 
 typedef struct {
     microseconds_t t_sampling_interval;
@@ -51,7 +46,8 @@ typedef struct {
     seconds_t      exposure;
     bool           pipe;
     bool           gc;
-#ifdef NATIVE
+    bool           native;
+#ifdef AUSTINP
     bool kernel;
 #endif
 } parsed_args_t;
@@ -59,6 +55,8 @@ typedef struct {
 #ifndef ARGPARSE_C
 extern parsed_args_t pargs;
 #endif
+
+#define pargs_native pargs.native
 
 #define ARG_ARGUMENT 0
 

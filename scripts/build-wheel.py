@@ -2,11 +2,17 @@ from argparse import ArgumentParser
 from io import BytesIO, StringIO
 import json
 from pathlib import Path
+import sys
 import tarfile
 from urllib.error import HTTPError
 from urllib.request import urlopen
 from wheel.wheelfile import WheelFile
 from zipfile import ZipFile, ZipInfo, ZIP_DEFLATED
+
+# Make the repository root take precedence over the standard library test
+# package, so that the supported Python versions come from our test suite.
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+from test import PY3_EARLIEST, PY3_LATEST  # noqa: E402
 
 METADATA = {
     "Summary": "Austin - Frame Stack Sampler for CPython",
@@ -16,19 +22,18 @@ METADATA = {
         "Development Status :: 5 - Production/Stable",
         "Intended Audience :: Developers",
         "License :: OSI Approved :: GNU General Public License v3 or later (GPLv3+)",
-        "Programming Language :: Python :: 3.9",
-        "Programming Language :: Python :: 3.10",
-        "Programming Language :: Python :: 3.11",
-        "Programming Language :: Python :: 3.12",
-        "Programming Language :: Python :: 3.13",
-        "Programming Language :: Python :: 3.14",
+        *(
+            f"Programming Language :: Python :: 3.{minor}"
+            for minor in range(PY3_EARLIEST, PY3_LATEST + 1)
+        ),
+        "Programming Language :: Python :: Free Threading :: 3 - Stable",
     ],
     "Project-URL": [
         "Homepage, https://github.com/P403n1x87/austin",
         "Source Code, https://github.com/P403n1x87/austin",
         "Bug Tracker, https://github.com/P403n1x87/austin/issues",
         "Changelog, https://github.com/P403n1x87/austin/blob/master/ChangeLog",
-        "Documentation, https://github.com/P403n1x87/austin/blob/master/README.md",
+        "Documentation, https://p403n1x87.github.io/austin/",
         "Funding, https://github.com/sponsors/P403n1x87",
         "Release Notes, https://github.com/P403n1x87/austin/releases",
     ],
@@ -36,31 +41,40 @@ METADATA = {
 }
 
 
-AUSTIN_WHEELS = {
-    "manylinux_2_17_aarch64.manylinux2014_aarch64": (
-        "gnu-linux-aarch64.tar.xz",
-        ("austin", "austinp"),
-    ),
-    "manylinux_2_12_x86_64.manylinux2010_x86_64": (
-        "gnu-linux-amd64.tar.xz",
-        ("austin", "austinp"),
-    ),
-    "manylinux_2_17_armv7l.manylinux2014_armv7l": (
-        "gnu-linux-armv7.tar.xz",
-        ("austin", "austinp"),
-    ),
-    "manylinux_2_17_ppc64le.manylinux2014_ppc64le": (
-        "gnu-linux-ppc64le.tar.xz",
-        ("austin", "austinp"),
-    ),
+# Static table for platforms whose release-tarball naming doesn't carry a
+# libc-version component (macOS, Windows). The Linux glibc/musl tarballs are
+# instead derived from the platform tag at lookup time, since the tag carries
+# the libc version (see release_tarball_for_platform).
+STATIC_PLATFORM_TARBALLS = {
     "macosx_11_0_x86_64": ("mac64.zip", ("austin",)),
     "macosx_11_0_arm64": ("mac-arm64.zip", ("austin",)),
-    "musllinux_1_1_aarch64": ("musl-linux-aarch64.tar.xz", ("austin",)),
-    "musllinux_1_1_x86_64": ("musl-linux-amd64.tar.xz", ("austin",)),
-    "musllinux_1_1_armv7l": ("musl-linux-armv7.tar.xz", ("austin",)),
-    "musllinux_1_1_ppc64le": ("musl-linux-ppc64le.tar.xz", ("austin",)),
     "win_amd64": ("win64.zip", ("austin",)),
 }
+
+
+def release_tarball_for_platform(platform: str) -> tuple[str, tuple[str, ...]]:
+    """Return (release-tarball-suffix, variants-to-extract) for a wheel platform tag.
+
+    The Linux release tarballs published by the workflows follow the convention:
+      austin-{version}-gnu-{glibc_major}_{glibc_minor}-linux-{arch}.tar.xz
+      austin-{version}-musl-{musl_major}_{musl_minor}-linux-{arch}.tar.xz
+    so for a tag like `manylinux_2_28_x86_64` we return `gnu-2_28-linux-x86_64.tar.xz`.
+    """
+    if platform in STATIC_PLATFORM_TARBALLS:
+        return STATIC_PLATFORM_TARBALLS[platform]
+
+    parts = platform.split("_")
+    if platform.startswith("manylinux_") and len(parts) >= 4:
+        major, minor = parts[1], parts[2]
+        arch = "_".join(parts[3:])
+        return (f"gnu-{major}_{minor}-linux-{arch}.tar.xz", ("austin", "austinp"))
+
+    if platform.startswith("musllinux_") and len(parts) >= 4:
+        major, minor = parts[1], parts[2]
+        arch = "_".join(parts[3:])
+        return (f"musl-{major}_{minor}-linux-{arch}.tar.xz", ("austin",))
+
+    raise ValueError(f"Unknown platform tag: {platform}")
 
 
 def make_message(headers, payload=None):
@@ -82,9 +96,10 @@ def make_message(headers, payload=None):
 
 def write_austin_wheel(out_dir, *, version, platform, austin_bin_data):
     package_name = "austin-dist"
-    python = "py3"
+    # The wheel only ships executables, so the generic py3-none tag makes it
+    # installable by any CPython interpreter, free-threaded builds included.
     dist_name = package_name.replace("-", "_")
-    wheel_name = f"{dist_name}-{version}-{python}-none-{platform}.whl"
+    wheel_name = f"{dist_name}-{version}-py3-none-{platform}.whl"
     dist_info = f"{dist_name}-{version}.dist-info"
     wheel_path = out_dir / wheel_name
 
@@ -116,7 +131,7 @@ def write_austin_wheel(out_dir, *, version, platform, austin_bin_data):
             "Wheel-Version": "1.0",
             "Generator": "austin-dist build-wheel.py",
             "Root-Is-Purelib": "false",
-            "Tag": f"{python}-none-{platform}",
+            "Tag": [f"py3-none-{p}" for p in platform.split(".")],
         }
     )
 
@@ -175,7 +190,6 @@ if __name__ == "__main__":
     argp.add_argument(
         "--platform",
         help="Platform to build wheels for",
-        choices=AUSTIN_WHEELS.keys(),
         default=None,
     )
 
@@ -194,25 +208,30 @@ if __name__ == "__main__":
     dist_dir = Path.cwd() / "dist"
     dist_dir.mkdir(exist_ok=True)
 
-    for platform, (suffix, variants) in AUSTIN_WHEELS.items():
-        if args.platform is not None and args.platform != platform:
-            continue
-
-        bin_data = (
-            (
-                download_release(version, suffix, variant_name=variant)
-                for variant in variants
-            )
-            if args.files is None
-            else (
-                (file_name, Path(bin_path).read_bytes())
-                for file_name, bin_path in (file.split(":") for file in args.files)
-            )
-        )
+    if args.files is not None:
+        if args.platform is None:
+            argp.error("--platform is required when --files is given")
 
         write_austin_wheel(
             dist_dir,
             version=version,
-            platform=platform,
-            austin_bin_data=bin_data,
+            platform=args.platform,
+            austin_bin_data=[
+                (file_name, Path(bin_path).read_bytes())
+                for file_name, bin_path in (file.split(":") for file in args.files)
+            ],
+        )
+    else:
+        if args.platform is None:
+            argp.error("--platform is required when --files is not given")
+
+        suffix, variants = release_tarball_for_platform(args.platform)
+        write_austin_wheel(
+            dist_dir,
+            version=version,
+            platform=args.platform,
+            austin_bin_data=[
+                download_release(version, suffix, variant_name=variant)
+                for variant in variants
+            ],
         )

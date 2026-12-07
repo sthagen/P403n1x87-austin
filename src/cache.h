@@ -31,6 +31,13 @@
 typedef uintptr_t key_dt;
 typedef void*     value_t;
 
+// Heap object addresses are at least 8-byte aligned, so their low 3 bits are
+// always zero and carry no entropy. Shift them out before using the address
+// as a cache/reference key so that truncating the key to fewer bits retains
+// as much real entropy as possible.
+#define PTR_ALIGN_SHIFT 3
+#define ptr_key(ptr)    (((key_dt)(uintptr_t)(ptr)) >> PTR_ALIGN_SHIFT)
+
 // -- Queue -------------------------------------------------------------------
 
 typedef struct queue_item_t {
@@ -409,6 +416,17 @@ lru_cache__is_full(lru_cache_t*);
  */
 void
 lru_cache__store(lru_cache_t*, key_dt, value_t);
+
+/**
+ * Replace the value at the given key, deallocating the old one, or store it
+ * if the key is not in the cache.
+ *
+ * @param self   the cache to store into
+ * @param key    the key at which to store the value
+ * @param value  the value to store
+ */
+void
+lru_cache__replace(lru_cache_t*, key_dt, value_t);
 
 /**
  * Invalidate the cache.
